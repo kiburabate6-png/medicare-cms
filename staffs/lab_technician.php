@@ -84,8 +84,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     if (isset($_POST['action']) && $_POST['action'] === 'set_lab_fee') {
         $amount = $_POST['amount'];
         $sql = "UPDATE lab_requests SET billed_amount = '$amount', status = 'Pending Payment' WHERE id = '$request_id'";
-        mysqli_query($conn, $sql);
-        echo "<script>window.location.href='lab_technician.php';</script>";
+        if (mysqli_query($conn, $sql)) {
+            header("Location: lab_technician.php?view=queue&msg=fee_sent");
+        } else {
+            error_log("Failed to set laboratory fee: " . mysqli_error($conn));
+            header("Location: lab_technician.php?view=queue&msg=fee_error");
+        }
+        exit;
     }
 
     // 2. Logic: Finance approves payment
@@ -146,20 +151,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 // 3. DATA PREPARATION
 // ==========================================
 
-$sql_pending = "SELECT lr.*, u.full_name, u.gender, d.full_name as doctor_name 
+$sql_pending = "SELECT lr.*, u.full_name, u.gender, u.emergency_priority, d.full_name as doctor_name 
                 FROM lab_requests lr 
                 JOIN users u ON lr.patient_id = u.id 
                 JOIN users d ON lr.doctor_id = d.id 
                 WHERE lr.status = 'Pending' 
-                ORDER BY lr.created_at ASC";
+                ORDER BY u.emergency_priority DESC, lr.created_at ASC";
 // Change your query to include 'Pending Payment' and 'Paid'
 // 1. CORRECTED: Worklist Query (Fixed the "full_name" error and keeps cards visible)
 $pendingQueue = mysqli_query($conn, "
-    SELECT lr.*, u.full_name, u.gender 
+    SELECT lr.*, u.full_name, u.gender, u.emergency_priority
     FROM lab_requests lr
     JOIN users u ON lr.patient_id = u.id 
     WHERE lr.status IN ('Pending', 'Pending Payment', 'Paid') 
-    ORDER BY lr.created_at DESC
+    ORDER BY u.emergency_priority DESC, lr.created_at DESC
 ");
 
 // Update the count 
@@ -386,7 +391,23 @@ if ($view === 'reports') {
     </div>
 
     <!-- SUCCESS ALERT: Displays after result is sent -->
-    <?php if(isset($_GET['msg']) && $_GET['msg'] === 'sent'): ?>
+    <?php if(isset($_GET['msg']) && $_GET['msg'] === 'fee_sent'): ?>
+        <div class="alert alert-success border-0 shadow-sm rounded-4 p-3 mb-4 d-flex align-items-center animate__animated animate__fadeIn">
+            <div class="bg-white rounded-circle p-2 me-3 shadow-sm">
+                <i class="fa fa-check-circle fa-2x text-success"></i>
+            </div>
+            <div>
+                <h6 class="mb-0 fw-bold">Lab Fee Sent Successfully!</h6>
+                <small class="text-secondary">The request is now waiting for finance approval.</small>
+            </div>
+            <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    <?php elseif(isset($_GET['msg']) && $_GET['msg'] === 'fee_error'): ?>
+        <div class="alert alert-danger border-0 shadow-sm rounded-4 p-3 mb-4" role="alert">
+            The lab fee could not be saved. Please try again.
+            <button type="button" class="btn-close float-end" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    <?php elseif(isset($_GET['msg']) && $_GET['msg'] === 'sent'): ?>
         <div class="alert alert-success border-0 shadow-sm rounded-4 p-3 mb-4 d-flex align-items-center animate__animated animate__fadeIn">
             <div class="bg-white rounded-circle p-2 me-3 shadow-sm">
                 <i class="fa fa-check-circle fa-2x text-success"></i>
@@ -425,7 +446,12 @@ if ($view === 'reports') {
                         <small class="text-muted"><?= date('h:i A', strtotime($r['created_at'])) ?></small>
                     </div>
 
-                    <h5 class="fw-bold mb-1"><?= $r['full_name'] ?></h5>
+                    <h5 class="fw-bold mb-1">
+                        <?= htmlspecialchars($r['full_name']) ?>
+                        <?php if (!empty($r['emergency_priority'])): ?>
+                            <span class="badge bg-danger rounded-pill ms-1">EMERGENCY</span>
+                        <?php endif; ?>
+                    </h5>
                     <p class="text-muted small mb-3">ID: #PAT-<?= $r['patient_id'] ?> • Test: <strong><?= $r['test_name'] ?></strong></p>
                     
                     <div class="mt-auto">

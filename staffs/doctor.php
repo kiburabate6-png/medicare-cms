@@ -78,6 +78,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $special   = mysqli_real_escape_string($conn, $_POST['special_instructions']);
     $advice    = mysqli_real_escape_string($conn, $_POST['advice']);
 
+    mysqli_begin_transaction($conn);
+
     // 2. Insert into 'prescriptions' table
     $sql_rx = "INSERT INTO prescriptions (patient_id, doctor_id, diagnosis, special_instructions, advice, status) 
                VALUES ('$pid', '$doctor_id', '$diagnosis', '$special', '$advice', 'New')";
@@ -94,6 +96,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $durations = $_POST['med_duration'];
         $qtys      = $_POST['med_qty'];
 
+        $treatment_items = [];
+        $save_succeeded = true;
         for ($i = 0; $i < count($names); $i++) {
             if (!empty($names[$i])) {
                 $m_name = mysqli_real_escape_string($conn, $names[$i]);
@@ -104,16 +108,67 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $m_dur  = mysqli_real_escape_string($conn, $durations[$i]);
                 $m_qty  = mysqli_real_escape_string($conn, $qtys[$i]);
 
-                mysqli_query($conn, "INSERT INTO prescription_items 
+                if (!mysqli_query($conn, "INSERT INTO prescription_items 
                     (prescription_id, medicine_name, strength, dosage, frequency, route, duration, qty) 
-                    VALUES ('$rx_id', '$m_name', '$m_str', '$m_dose', '$m_freq', '$m_rout', '$m_dur', '$m_qty')");
+                    VALUES ('$rx_id', '$m_name', '$m_str', '$m_dose', '$m_freq', '$m_rout', '$m_dur', '$m_qty')")) {
+                    $save_succeeded = false;
+                    break;
+                }
+
+                $item_details = ['Medicine: ' . trim($names[$i])];
+                foreach ([
+                    'Strength' => $strengths[$i],
+                    'Dosage' => $dosages[$i],
+                    'Frequency' => $freqs[$i],
+                    'Route' => $routes[$i],
+                    'Duration' => $durations[$i],
+                    'Quantity' => $qtys[$i],
+                ] as $label => $value) {
+                    if (trim((string)$value) !== '') {
+                        $item_details[] = $label . ': ' . trim((string)$value);
+                    }
+                }
+                $treatment_items[] = implode("\n", $item_details);
             }
         }
 
-        mysqli_query($conn, "UPDATE appointments SET status = 'Completed' WHERE id = '$aid'");
-        header("Location: doctor.php?view=success");
+        if ($save_succeeded) {
+            $treatment_notes = mysqli_real_escape_string($conn, implode("\n\n", $treatment_items));
+            $visit_notes = array_filter([
+                trim($_POST['special_instructions'] ?? '') !== ''
+                    ? 'Special instructions: ' . trim($_POST['special_instructions'])
+                    : '',
+                trim($_POST['advice'] ?? '') !== ''
+                    ? 'Advice: ' . trim($_POST['advice'])
+                    : '',
+            ]);
+            $notes = mysqli_real_escape_string($conn, implode("\n", $visit_notes));
+            $save_succeeded = mysqli_query($conn, "INSERT INTO medical_history
+                (patient_id, doctor_id, diagnosis, treatment_notes, notes)
+                VALUES ('$pid', '$doctor_id', '$diagnosis', '$treatment_notes', '$notes')");
+        }
+
+        if ($save_succeeded) {
+            $save_succeeded = mysqli_query($conn, "UPDATE appointments SET status = 'Completed' WHERE id = '$aid'");
+        }
+
+        if ($save_succeeded && mysqli_commit($conn)) {
+            header("Location: doctor.php?view=success");
+            exit();
+        }
+
+        $save_error = mysqli_error($conn);
+        mysqli_rollback($conn);
+        error_log("Failed to save patient treatment record: " . $save_error);
+        header("Location: doctor.php?view=queue&msg=treatment_save_error");
         exit();
     }
+
+    $save_error = mysqli_error($conn);
+    mysqli_rollback($conn);
+    error_log("Failed to create patient prescription: " . $save_error);
+    header("Location: doctor.php?view=queue&msg=treatment_save_error");
+    exit();
 }
 // --- SEND TO LABORATORY ---
 if (isset($_POST['action']) && $_POST['action'] === 'send_to_lab') {
@@ -199,7 +254,7 @@ $queue = mysqli_query($conn, "SELECT a.id as apt_id, a.status as apt_status, u.*
     JOIN users u ON a.patient_id = u.id
     WHERE a.doctor_id = '$user_id'
     AND a.status IN ('Vitals Taken', 'Waiting for Lab')
-    ORDER BY FIELD(a.status, 'Waiting for Lab', 'Vitals Taken'), a.appointment_date ASC");
+    ORDER BY u.emergency_priority DESC, FIELD(a.status, 'Waiting for Lab', 'Vitals Taken'), a.appointment_date ASC");
 
 
 // Handle Report Deletion
@@ -233,14 +288,30 @@ if (isset($_GET['treat_id'])) {
     }
 }
 
-// 5. Medical History (Updated to exclude Today's results)
-// This ensures history is strictly "Past" and does not duplicate what is shown in current results
-$all_history = mysqli_query($conn, "SELECT mh.*, u.full_name 
-                                   FROM medical_history mh 
-                                   JOIN users u ON mh.patient_id = u.id 
-                                   WHERE mh.doctor_id = '$user_id' 
-                                   AND DATE(mh.created_at) < CURDATE() 
-                                   ORDER BY mh.created_at DESC");
+// 5. Load saved treatment prescriptions for this doctor, including today's visits.
+$all_history = mysqli_query($conn, "SELECT p.id, p.patient_id, p.doctor_id, p.diagnosis,
+                                           CONCAT_WS(CHAR(10), NULLIF(p.special_instructions, ''), NULLIF(p.advice, '')) AS advice,
+                                           COALESCE((
+                                               SELECT GROUP_CONCAT(
+                                                   CONCAT_WS(' | ',
+                                                       CONCAT('Medicine: ', pi.medicine_name),
+                                                       IF(NULLIF(pi.strength, '') IS NULL, NULL, CONCAT('Strength: ', pi.strength)),
+                                                       IF(NULLIF(pi.dosage, '') IS NULL, NULL, CONCAT('Dosage: ', pi.dosage)),
+                                                       IF(NULLIF(pi.frequency, '') IS NULL, NULL, CONCAT('Frequency: ', pi.frequency)),
+                                                       IF(NULLIF(pi.route, '') IS NULL, NULL, CONCAT('Route: ', pi.route)),
+                                                       IF(NULLIF(pi.duration, '') IS NULL, NULL, CONCAT('Duration: ', pi.duration)),
+                                                       IF(NULLIF(pi.qty, '') IS NULL, NULL, CONCAT('Quantity: ', pi.qty))
+                                                   )
+                                                   SEPARATOR '; '
+                                               )
+                                               FROM prescription_items pi
+                                               WHERE pi.prescription_id = p.id
+                                           ), '') AS prescription,
+                                           p.id AS prescription_id, p.created_at, u.full_name, u.emergency_priority
+                                    FROM prescriptions p
+                                    JOIN users u ON p.patient_id = u.id
+                                    WHERE p.doctor_id = '$user_id'
+                                    ORDER BY p.created_at DESC");
 
 $pending_count = mysqli_num_rows($queue);
 ?>
@@ -488,6 +559,8 @@ if ($hour < 12) {
         <div class="alert alert-warning border-0 shadow-sm rounded-4">Choose a valid patient and a future appointment date and time.</div>
     <?php elseif (($_GET['msg'] ?? '') === 'followup_error'): ?>
         <div class="alert alert-danger border-0 shadow-sm rounded-4">The appointment could not be scheduled. Please try again.</div>
+    <?php elseif (($_GET['msg'] ?? '') === 'treatment_save_error'): ?>
+        <div class="alert alert-danger border-0 shadow-sm rounded-4">The treatment record could not be saved. Please try again.</div>
     <?php endif; ?>
 
     <!-- 1. SUCCESS MESSAGE: Displayed after doctor finalizes a visit -->
@@ -534,6 +607,11 @@ if ($hour < 12) {
                         <!-- Patient Info Section -->
                         <div class="col-md-3">
                             <h5 class="fw-bold mb-1"><?= $p['full_name'] ?></h5>
+                            <?php if (!empty($p['emergency_priority'])): ?>
+                                <span class="badge bg-danger rounded-pill mb-2">
+                                    <i class="fa fa-triangle-exclamation me-1"></i>EMERGENCY PRIORITY
+                                </span><br>
+                            <?php endif; ?>
                             <?php if($isReturning): ?>
                                 <span class="badge bg-success rounded-pill mb-2 animate__animated animate__flash animate__infinite">
                                     <i class="fa fa-flask me-1"></i> LAB RESULTS READY
@@ -672,7 +750,7 @@ Pls: <?= htmlspecialchars($vitals['pulse'] ?? '--') ?> bpm
         <div class="d-flex justify-content-between align-items-center mb-4">
             <div>
                 <h4 class="fw-bold m-0 text-navy"><i class="fa fa-archive me-2 text-primary"></i>Patient Medical Archives</h4>
-                <p class="text-muted small mb-0">Records of all diagnoses and prescriptions issued.</p>
+                <p class="text-muted small mb-0">Saved diagnoses, medication orders, and advice for your patients.</p>
             </div>
             
             <div class="input-group" style="width: 350px;">
@@ -702,6 +780,9 @@ Pls: <?= htmlspecialchars($vitals['pulse'] ?? '--') ?> bpm
                             <div>
                                 <i class="fa fa-user-md me-2 text-primary"></i>
                                 <span class="fw-bold text-dark fs-5"><?= htmlspecialchars($patientName) ?></span>
+                                <?php if (!empty($visits[0]['emergency_priority'])): ?>
+                                    <span class="badge bg-danger rounded-pill ms-2">EMERGENCY PRIORITY</span>
+                                <?php endif; ?>
                             </div>
                             <span class="badge bg-primary rounded-pill"><?= count($visits) ?> Record(s)</span>
                         </div>

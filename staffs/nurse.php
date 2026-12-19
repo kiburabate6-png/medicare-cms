@@ -133,11 +133,11 @@ $waitingList = mysqli_query($conn, "SELECT a.id as apt_id, a.appointment_date, u
                                     AND '$nurse_department' <> ''
                                     AND TRIM(d.department) <> ''
                                     AND LOWER(TRIM(d.department)) = LOWER('$nurse_department')
-                                    ORDER BY a.appointment_date ASC");
+                                    ORDER BY u.emergency_priority DESC, a.appointment_date ASC");
 
 // B. History of Vitals recorded today
 $today = date('Y-m-d');
-$history = mysqli_query($conn, "SELECT v.*, u.full_name FROM vitals v JOIN users u ON v.patient_id = u.id WHERE DATE(v.recorded_at) = '$today' ORDER BY v.recorded_at DESC");
+$history = mysqli_query($conn, "SELECT v.*, u.full_name, u.emergency_priority FROM vitals v JOIN users u ON v.patient_id = u.id WHERE DATE(v.recorded_at) = '$today' ORDER BY v.recorded_at DESC");
 
 // Stats
 $pending_count = mysqli_num_rows($waitingList);
@@ -432,7 +432,7 @@ $finished_count = mysqli_num_rows($history);
             <div class="card stat-card overflow-hidden">
                 <table class="table table-hover align-middle mb-0">
                     <thead class="table-light">
-                        <tr><th>Check-in Time</th><th>Patient Name</th><th>Phone</th><th>Gender</th><th>Action</th></tr>
+                        <tr><th>Check-in Time</th><th>Patient Name</th><th>Clinical Priority</th><th>Phone</th><th>Gender</th><th>Action</th></tr>
                     </thead>
                    <tbody>
     <?php if(mysqli_num_rows($waitingList) > 0): ?>
@@ -440,6 +440,13 @@ $finished_count = mysqli_num_rows($history);
         <tr>
             <td class="small"><?= date('h:i A', strtotime($p['appointment_date'])) ?></td>
             <td><strong><?= htmlspecialchars($p['full_name']) ?></strong></td>
+            <td>
+                <?php if (!empty($p['emergency_priority'])): ?>
+                    <span class="badge bg-danger rounded-pill"><i class="fa fa-triangle-exclamation me-1"></i>EMERGENCY</span>
+                <?php else: ?>
+                    <span class="badge bg-secondary-subtle text-secondary rounded-pill">Standard</span>
+                <?php endif; ?>
+            </td>
             <td><?= $p['phone'] ?></td>
             <!-- The FIX: Added '??' fallback to handle missing gender data -->
             <td><?= htmlspecialchars($p['gender'] ?? 'N/A') ?></td>
@@ -453,7 +460,7 @@ $finished_count = mysqli_num_rows($history);
         </tr>
         <?php endwhile; ?>
     <?php else: ?>
-        <tr><td colspan="5" class="text-center py-5 text-muted">The queue is currently empty.</td></tr>
+        <tr><td colspan="6" class="text-center py-5 text-muted">The queue is currently empty.</td></tr>
     <?php endif; ?>
 </tbody>
                 </table>
@@ -479,7 +486,12 @@ $finished_count = mysqli_num_rows($history);
                     </a>
 
                     <div class="d-flex justify-content-between border-bottom pb-2 mb-3">
-                        <h6 class="fw-bold mb-0 text-primary"><?= $v['full_name'] ?></h6>
+                        <h6 class="fw-bold mb-0 text-primary">
+                            <?= htmlspecialchars($v['full_name']) ?>
+                            <?php if (!empty($v['emergency_priority'])): ?>
+                                <span class="badge bg-danger rounded-pill ms-1">EMERGENCY</span>
+                            <?php endif; ?>
+                        </h6>
                         <small class="text-muted"><?= date('h:i A', strtotime($v['recorded_at'])) ?></small>
                     </div>
                     

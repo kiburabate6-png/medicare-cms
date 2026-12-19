@@ -165,9 +165,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'approve_lab_payment') {
 // ==========================================
 // 3. DATA FETCHING (PRESERVED)
 // ==========================================
-$pendingPatients = mysqli_query($conn, "SELECT * FROM users WHERE role = 'Patient' AND status = 'Pending' ORDER BY id DESC");
-$unpaidBills = mysqli_query($conn, "SELECT b.*, u.full_name FROM billing b JOIN users u ON b.patient_id = u.id WHERE b.payment_status = 'Unpaid' AND b.bill_type IN ('Pharmacy', 'Medical') ORDER BY b.created_at DESC");
-$labBills = mysqli_query($conn, "SELECT b.*, u.full_name, u.username FROM billing b JOIN users u ON b.patient_id = u.id WHERE b.bill_type = 'Laboratory' AND b.payment_status = 'Unpaid' ORDER BY b.created_at DESC");
+$pendingPatients = mysqli_query($conn, "SELECT * FROM users WHERE role = 'Patient' AND status = 'Pending' ORDER BY emergency_priority DESC, id DESC");
+$unpaidBills = mysqli_query($conn, "SELECT b.*, u.full_name, u.emergency_priority FROM billing b JOIN users u ON b.patient_id = u.id WHERE b.payment_status = 'Unpaid' AND b.bill_type IN ('Pharmacy', 'Medical') ORDER BY u.emergency_priority DESC, b.created_at DESC");
+$labBills = mysqli_query($conn, "SELECT b.*, u.full_name, u.username, u.emergency_priority FROM billing b JOIN users u ON b.patient_id = u.id WHERE b.bill_type = 'Laboratory' AND b.payment_status = 'Unpaid' ORDER BY u.emergency_priority DESC, b.created_at DESC");
 
 $count_pending_activation = ($pendingPatients) ? mysqli_num_rows($pendingPatients) : 0;
 $count_unpaid_bills = ($unpaidBills) ? mysqli_num_rows($unpaidBills) : 0;
@@ -353,7 +353,12 @@ $total_rev = $revenue;
                 <tbody>
                     <?php while($p = mysqli_fetch_assoc($pendingPatients)): ?>
                     <tr>
-                        <td><strong><?= $p['full_name'] ?></strong></td>
+                        <td>
+                            <strong><?= htmlspecialchars($p['full_name']) ?></strong>
+                            <?php if (!empty($p['emergency_priority'])): ?>
+                                <span class="badge bg-danger rounded-pill ms-1">EMERGENCY</span>
+                            <?php endif; ?>
+                        </td>
                         <td><code><?= $p['username'] ?></code></td>
                         <td>
                             <button type="button" class="btn btn-sm btn-success rounded-pill px-3" 
@@ -435,7 +440,12 @@ $total_rev = $revenue;
                         <small class="text-muted">ID: #INV-<?= $b['id'] ?></small>
                     </div>
                     
-                    <h5 class="fw-bold mb-1"><?= htmlspecialchars($b['full_name']) ?></h5>
+                    <h5 class="fw-bold mb-1">
+                        <?= htmlspecialchars($b['full_name']) ?>
+                        <?php if (!empty($b['emergency_priority'])): ?>
+                            <span class="badge bg-danger rounded-pill ms-1">EMERGENCY</span>
+                        <?php endif; ?>
+                    </h5>
                     
                     <div class="bg-light p-3 rounded my-3 d-flex justify-content-between align-items-center">
                         <!-- DYNAMIC SCREEN LABEL -->
@@ -487,11 +497,11 @@ $total_rev = $revenue;
 
     <?php 
     // FIXED QUERY: Joining with 'users' table to get the 'full_name' column
-    $labQueue = mysqli_query($conn, "SELECT lr.*, u.full_name 
+    $labQueue = mysqli_query($conn, "SELECT lr.*, u.full_name, u.emergency_priority
                                     FROM lab_requests lr 
                                     JOIN users u ON lr.patient_id = u.id 
                                     WHERE lr.status = 'Pending Payment' 
-                                    ORDER BY lr.id DESC"); 
+                                    ORDER BY u.emergency_priority DESC, lr.id DESC"); 
     ?>
 
     <div class="row g-4">
@@ -504,7 +514,12 @@ $total_rev = $revenue;
                             <small class="text-muted">Req #<?= $f['id'] ?></small>
                         </div>
                         
-                        <h5 class="fw-bold mb-1"><?= htmlspecialchars($f['full_name']) ?></h5>
+                        <h5 class="fw-bold mb-1">
+                            <?= htmlspecialchars($f['full_name']) ?>
+                            <?php if (!empty($f['emergency_priority'])): ?>
+                                <span class="badge bg-danger rounded-pill ms-1">EMERGENCY</span>
+                            <?php endif; ?>
+                        </h5>
                         <p class="text-muted small">Test: <strong><?= $f['test_name'] ?></strong></p>
                         
                         <div class="bg-light p-3 rounded mb-3 d-flex justify-content-between align-items-center">

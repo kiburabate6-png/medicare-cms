@@ -72,17 +72,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
 // FETCH ACTIVE PRESCRIPTIONS
 // This query now monitors for 'Paid' status which triggers the Success UI
-$prescriptions = mysqli_query($conn, "SELECT p.*, u.full_name FROM prescriptions p 
+$prescriptions = mysqli_query($conn, "SELECT p.*, u.full_name, u.emergency_priority FROM prescriptions p 
                                      JOIN users u ON p.patient_id = u.id 
                                      WHERE p.status IN ('New', 'Pending Payment', 'Paid') 
-                                     ORDER BY p.created_at DESC");
+                                     ORDER BY u.emergency_priority DESC, p.created_at DESC");
 
 $pending_rx_count = ($prescriptions) ? mysqli_num_rows($prescriptions) : 0;
 
 // PAID NOTIFICATIONS FOR DASHBOARD
-$paid_notifications = mysqli_query($conn, "SELECT p.*, u.full_name FROM prescriptions p 
+$paid_notifications = mysqli_query($conn, "SELECT p.*, u.full_name, u.emergency_priority FROM prescriptions p 
                       JOIN users u ON p.patient_id = u.id 
-                      WHERE p.status = 'Paid'");
+                      WHERE p.status = 'Paid'
+                      ORDER BY u.emergency_priority DESC, p.created_at DESC");
 
 // ALL OTHER FETCHING (PRESERVED)
 $me = mysqli_fetch_assoc(mysqli_query($conn, "SELECT * FROM users WHERE id = '$user_id'"));
@@ -329,10 +330,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
       <?php elseif ($view === 'prescriptions'): ?>
     <?php 
     // 1. UPDATE THE QUERY: Fetch only active prescriptions (Hide 'Dispensed' ones)
-    $prescriptions = mysqli_query($conn, "SELECT p.*, u.full_name FROM prescriptions p 
+    $prescriptions = mysqli_query($conn, "SELECT p.*, u.full_name, u.emergency_priority FROM prescriptions p 
         JOIN users u ON p.patient_id = u.id 
         WHERE p.status != 'Dispensed' 
-        ORDER BY p.created_at DESC"); 
+        ORDER BY u.emergency_priority DESC, p.created_at DESC"); 
     ?>
 
     <?php if (isset($_GET['msg']) && $_GET['msg'] === 'order_deleted'): ?>
@@ -356,7 +357,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                         <!-- HEADER: Patient Name & Status Badge -->
                         <div class="d-flex justify-content-between align-items-start mb-3 border-bottom pb-2">
                             <div>
-                                <h5 class="fw-bold mb-0 text-primary"><?= $rx['full_name'] ?></h5>
+                                <h5 class="fw-bold mb-0 text-primary">
+                                    <?= htmlspecialchars($rx['full_name']) ?>
+                                    <?php if (!empty($rx['emergency_priority'])): ?>
+                                        <span class="badge bg-danger rounded-pill ms-1">EMERGENCY</span>
+                                    <?php endif; ?>
+                                </h5>
                                 <small class="text-muted"><i class="fa fa-clock me-1"></i><?= date('d M, h:i A', strtotime($rx['created_at'])) ?></small>
                             </div>
                             <!-- Badge logic -->

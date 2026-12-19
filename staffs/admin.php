@@ -122,7 +122,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'save_user') {
     }
 
     if (mysqli_query($conn, $query)) {
-        header("Location: admin.php?view=users&msg=success");
+        header("Location: admin.php?view=staff&msg=" . (!empty($id) ? "updated" : "success"));
     } else {
         die("Error: " . mysqli_error($conn));
     }
@@ -653,6 +653,24 @@ $admin_reports = mysqli_query($conn, "SELECT r.*, u.full_name FROM staff_reports
                 <?php endif; ?>
             </div>
 
+            <?php if (isset($_GET['msg']) && $_GET['msg'] === 'success'): ?>
+                <div class="alert alert-success border-0 shadow-sm rounded-4 mb-4 d-flex align-items-center"
+                    role="alert" id="staffSuccessAlert">
+                    <i class="fa fa-check-circle fs-4 me-3"></i>
+                    <div><strong>Staff registered successfully!</strong> The new staff account is now in the directory.</div>
+                    <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert"
+                        aria-label="Close"></button>
+                </div>
+            <?php elseif (isset($_GET['msg']) && $_GET['msg'] === 'updated'): ?>
+                <div class="alert alert-success border-0 shadow-sm rounded-4 mb-4 d-flex align-items-center"
+                    role="alert" id="staffUpdatedAlert">
+                    <i class="fa fa-check-circle fs-4 me-3"></i>
+                    <div><strong>Staff account updated successfully!</strong></div>
+                    <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert"
+                        aria-label="Close"></button>
+                </div>
+            <?php endif; ?>
+
             <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
                 <table class="table table-hover align-middle mb-0">
                     <thead class="table-light">
@@ -669,7 +687,7 @@ $admin_reports = mysqli_query($conn, "SELECT r.*, u.full_name FROM staff_reports
                     <tbody>
                         <?php
                         // FILTER QUERY BASED ON VIEW
-                        $query = ($view === 'staff') ? "SELECT * FROM users WHERE role != 'Patient' ORDER BY id DESC" : "SELECT * FROM users WHERE role = 'Patient' ORDER BY id DESC";
+                        $query = ($view === 'staff') ? "SELECT * FROM users WHERE role != 'Patient' ORDER BY id DESC" : "SELECT * FROM users WHERE role = 'Patient' ORDER BY emergency_priority DESC, id DESC";
                         $res = mysqli_query($conn, $query);
 
                         if (mysqli_num_rows($res) > 0):
@@ -678,6 +696,9 @@ $admin_reports = mysqli_query($conn, "SELECT r.*, u.full_name FROM staff_reports
                                 <tr>
                                     <td>
                                         <div class="fw-bold"><?= htmlspecialchars($u['full_name']) ?></div>
+                                        <?php if ($view === 'patients' && !empty($u['emergency_priority'])): ?>
+                                            <span class="badge bg-danger rounded-pill"><i class="fa fa-triangle-exclamation me-1"></i>EMERGENCY</span>
+                                        <?php endif; ?>
                                         <code class="text-primary small">@<?= htmlspecialchars($u['username']) ?></code>
                                     </td>
 

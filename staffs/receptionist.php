@@ -28,6 +28,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'reg_patient') {
     $phone = mysqli_real_escape_string($conn, $_POST['phone']);
     $address = mysqli_real_escape_string($conn, $_POST['address']);
     $emergency = mysqli_real_escape_string($conn, $_POST['emergency']);
+    $emergency_priority = isset($_POST['emergency_priority']) && $_POST['emergency_priority'] === '1' ? 1 : 0;
     $user = mysqli_real_escape_string($conn, $_POST['username']);
     $pass = password_hash($_POST['password'], PASSWORD_DEFAULT); // Encrypt password
 
@@ -43,8 +44,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'reg_patient') {
     } else {
         // 3. THE SAVE COMMAND
         // Notice: We don't insert 'id' or 'created_at' because MySQL generates them automatically
-        $sql = "INSERT INTO users (first_name, middle_name, last_name, full_name, age, phone, address, emergency_contact, username, password, role, status, created_at) 
-            VALUES ('$f_name', '$m_name', '$l_name', '$fullname', '$age', '$phone', '$address', '$emergency', '$user', '$pass', 'Patient', 'Pending', NOW())";
+        $sql = "INSERT INTO users (first_name, middle_name, last_name, full_name, age, phone, address, emergency_contact, emergency_priority, username, password, role, status, created_at) 
+            VALUES ('$f_name', '$m_name', '$l_name', '$fullname', '$age', '$phone', '$address', '$emergency', '$emergency_priority', '$user', '$pass', 'Patient', 'Pending', NOW())";
 
         if (mysqli_query($conn, $sql)) {
             // Success: Redirect to search view
@@ -55,6 +56,28 @@ if (isset($_POST['action']) && $_POST['action'] === 'reg_patient') {
         }
         exit;
     }
+}
+
+if (isset($_POST['action']) && $_POST['action'] === 'toggle_emergency_priority') {
+    $patient_id = (int)($_POST['patient_id'] ?? 0);
+    $emergency_priority = filter_var($_POST['emergency_priority'] ?? null, FILTER_VALIDATE_INT);
+
+    if ($patient_id <= 0 || !in_array($emergency_priority, [0, 1], true)) {
+        header("Location: receptionist.php?view=search&msg=invalid_patient");
+        exit;
+    }
+
+    $updated = mysqli_query($conn, "UPDATE users
+        SET emergency_priority = '$emergency_priority'
+        WHERE id = '$patient_id' AND role = 'Patient'");
+
+    if ($updated) {
+        header("Location: receptionist.php?view=search&msg=emergency_updated");
+    } else {
+        error_log("Failed to update patient emergency priority: " . mysqli_error($conn));
+        header("Location: receptionist.php?view=search&msg=emergency_update_failed");
+    }
+    exit;
 }
 
 
@@ -173,7 +196,7 @@ $doctorQuery = mysqli_query($conn, "SELECT id, full_name, department FROM users
 
 // Manage Patients / Search Logic
 $q = isset($_GET['q']) ? mysqli_real_escape_string($conn, $_GET['q']) : '';
-$searchResult = mysqli_query($conn, "SELECT id, full_name, phone, status FROM users WHERE role = 'Patient' AND (full_name LIKE '%$q%' OR phone LIKE '%$q%') ORDER BY id DESC LIMIT 15");
+$searchResult = mysqli_query($conn, "SELECT id, full_name, phone, status, emergency_priority FROM users WHERE role = 'Patient' AND (full_name LIKE '%$q%' OR phone LIKE '%$q%') ORDER BY emergency_priority DESC, id DESC LIMIT 15");
 
 ?>
 
@@ -502,6 +525,15 @@ $searchResult = mysqli_query($conn, "SELECT id, full_name, phone, status FROM us
                             <input type="text" name="emergency" class="form-control" placeholder="Recommended">
                         </div>
 
+                        <div class="form-check border border-danger-subtle bg-danger bg-opacity-10 rounded-3 p-3 ps-5 mb-3">
+                            <input class="form-check-input" type="checkbox" name="emergency_priority" value="1"
+                                id="emergencyPriority">
+                            <label class="form-check-label fw-bold text-danger" for="emergencyPriority">
+                                <i class="fa fa-triangle-exclamation me-1"></i> Mark as Emergency Priority
+                            </label>
+                            <div class="form-text">This profile stays prioritized in doctor and nurse queues until changed. Standard registration fee rules still apply.</div>
+                        </div>
+
                         <div class="row bg-light p-3 rounded-4 mb-4">
                             <div class="col-md-6">
                                 <label class="small fw-bold">Username</label>
@@ -536,6 +568,14 @@ $searchResult = mysqli_query($conn, "SELECT id, full_name, phone, status FROM us
                     <div class="alert alert-danger rounded-4 shadow-sm" role="alert">
                         Patient check-in could not be completed. Please try again.
                     </div>
+                <?php elseif (($_GET['msg'] ?? '') === 'emergency_updated'): ?>
+                    <div class="alert alert-success rounded-4 shadow-sm" role="status">
+                        Emergency priority updated. Clinical queues will reflect the change.
+                    </div>
+                <?php elseif (($_GET['msg'] ?? '') === 'emergency_update_failed'): ?>
+                    <div class="alert alert-danger rounded-4 shadow-sm" role="alert">
+                        Emergency priority could not be updated. Please try again.
+                    </div>
                 <?php endif; ?>
                 <div class="d-flex justify-content-between align-items-center mb-4">
                     <h3 class="fw-bold mb-0">Patient Management</h3>
@@ -552,6 +592,7 @@ $searchResult = mysqli_query($conn, "SELECT id, full_name, phone, status FROM us
                             <tr>
                                 <th>Name</th>
                                 <th>Contact</th>
+                                <th>Clinical Priority</th>
                                 <th>Account Status</th>
                                 <th class="text-center">Action</th>
                             </tr>
@@ -566,6 +607,13 @@ $searchResult = mysqli_query($conn, "SELECT id, full_name, phone, status FROM us
                                     </td>
                                     <td class="search-phone"><?= $row['phone'] ?></td>
                                     <td>
+                                        <?php if (!empty($row['emergency_priority'])): ?>
+                                            <span class="badge bg-danger rounded-pill"><i class="fa fa-triangle-exclamation me-1"></i>EMERGENCY</span>
+                                        <?php else: ?>
+                                            <span class="badge bg-secondary-subtle text-secondary rounded-pill">Standard</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
                                         <?php if ($row['status'] == 'Active'): ?>
                                             <span class="badge bg-success bg-opacity-10 text-success rounded-pill px-3">Active /
                                                 Paid</span>
@@ -575,9 +623,19 @@ $searchResult = mysqli_query($conn, "SELECT id, full_name, phone, status FROM us
                                         <?php endif; ?>
                                     </td>
                                     <td class="text-center">
+                                        <form method="POST" class="d-inline">
+                                            <input type="hidden" name="action" value="toggle_emergency_priority">
+                                            <input type="hidden" name="patient_id" value="<?= (int)$row['id'] ?>">
+                                            <input type="hidden" name="emergency_priority"
+                                                value="<?= !empty($row['emergency_priority']) ? 0 : 1 ?>">
+                                            <button type="submit"
+                                                class="btn btn-sm <?= !empty($row['emergency_priority']) ? 'btn-outline-danger' : 'btn-outline-secondary' ?> rounded-pill px-3">
+                                                <?= !empty($row['emergency_priority']) ? 'Remove Priority' : 'Mark Emergency' ?>
+                                            </button>
+                                        </form>
                                         <?php if ($row['status'] == 'Active'): ?>
                                             <button class="btn btn-sm btn-outline-primary rounded-pill px-3"
-                                                onclick='openAssignModal(<?= $row['id'] ?>, "<?= $row['full_name'] ?>")'>Check-In</button>
+                                                onclick='openAssignModal(<?= (int)$row['id'] ?>, <?= json_encode($row['full_name']) ?>)'>Check-In</button>
                                         <?php endif; ?>
                                     </td>
                                 </tr>
@@ -585,7 +643,7 @@ $searchResult = mysqli_query($conn, "SELECT id, full_name, phone, status FROM us
 
                             <!-- "Not Found" Row (Hidden by default) -->
                             <tr id="noResultRow" style="display: none;">
-                                <td colspan="4" class="text-center py-5">
+                                <td colspan="5" class="text-center py-5">
                                     <i class="fa fa-user-slash fa-3x mb-3 text-muted"></i>
                                     <h5 class="text-muted">Patient not found</h5>
                                     <p class="small">Try searching with a different name or phone number.</p>
